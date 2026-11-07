@@ -30,13 +30,13 @@ jobs:
         run: npm ci
 
       - name: Lint
-        run: npm run lint || true
+        run: npm run lint
 
       - name: Type check
-        run: npm run typecheck || true
+        run: npm run typecheck
 
       - name: Unit tests
-        run: npm run test || true
+        run: npm run test
 
       - name: Build
-        run: npm run build || true
+        run: npm run build

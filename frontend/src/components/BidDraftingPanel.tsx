@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Loader2, AlertTriangle, FileEdit, Info, Copy, Check, Sparkles, Layers, ShieldCheck } from 'lucide-react';
+import { Loader2, AlertTriangle, FileEdit, Info, Copy, Check, Sparkles, Layers, ShieldCheck, Download } from 'lucide-react';
 import { generateBidDraft, getBidDrafts, DraftResult } from '../api';
 
 interface BidDraftingPanelProps {
@@ -61,6 +61,74 @@ export const BidDraftingPanel: React.FC<BidDraftingPanelProps> = ({ organization
     navigator.clipboard.writeText(editableContent);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleExportPDF = () => {
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      alert("Please allow popups to export to PDF.");
+      return;
+    }
+    
+    // Generate a clean, branded print layout
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>${activeDraft?.draftType || 'Tender_Draft'}</title>
+          <style>
+            body {
+              font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+              line-height: 1.6;
+              color: #333;
+              max-width: 800px;
+              margin: 0 auto;
+              padding: 40px;
+              white-space: pre-wrap;
+            }
+            h1 {
+              color: #0f172a;
+              border-bottom: 2px solid #e2e8f0;
+              padding-bottom: 12px;
+              margin-bottom: 24px;
+              font-size: 24px;
+              text-transform: uppercase;
+              letter-spacing: 0.05em;
+            }
+            .content {
+              font-size: 14px;
+            }
+            .footer {
+              margin-top: 60px;
+              padding-top: 20px;
+              border-top: 1px solid #e2e8f0;
+              font-size: 12px;
+              color: #64748b;
+              text-align: center;
+              font-family: monospace;
+            }
+            @media print {
+              body { padding: 0; }
+              @page { margin: 2cm; }
+            }
+          </style>
+        </head>
+        <body>
+          <h1>${activeDraft?.draftType}</h1>
+          <div class="content">${editableContent}</div>
+          <div class="footer">Generated securely via TenderIQ RAG AI Engine • ${new Date().toLocaleDateString()}</div>
+        </body>
+      </html>
+    `;
+
+    printWindow.document.open();
+    printWindow.document.write(htmlContent);
+    printWindow.document.close();
+    
+    // Slight delay to ensure the browser has fully rendered the DOM before invoking print dialog
+    setTimeout(() => {
+      printWindow.print();
+    }, 250);
   };
 
   return (
@@ -168,31 +236,41 @@ export const BidDraftingPanel: React.FC<BidDraftingPanelProps> = ({ organization
                 </div>
               )}
 
-              {/* Editable Textarea */}
-              <div className="relative">
+              {/* Editable Textarea with Actions Header */}
+              <div className="relative border border-slate-800 rounded-xl bg-surface-950/90 shadow-inner overflow-hidden">
+                <div className="flex justify-end items-center gap-2 p-2 bg-surface-900 border-b border-slate-800">
+                  <button 
+                    onClick={handleExportPDF}
+                    className="p-1.5 px-3 bg-surface-850 hover:bg-cyan-600 text-slate-300 hover:text-white rounded-lg border border-slate-700 hover:border-cyan-500 transition flex items-center gap-1.5 text-xs font-semibold"
+                    title="Export as PDF"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download PDF</span>
+                  </button>
+                  <button 
+                    onClick={handleCopy}
+                    className="p-1.5 px-3 bg-surface-850 hover:bg-surface-800 text-slate-300 hover:text-white rounded-lg border border-slate-700 transition flex items-center gap-1.5 text-xs font-semibold"
+                    title="Copy to Clipboard"
+                  >
+                    {copied ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <span className="text-emerald-400">Copied!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy Text</span>
+                      </>
+                    )}
+                  </button>
+                </div>
                 <textarea
                   value={editableContent}
                   onChange={(e) => setEditableContent(e.target.value)}
-                  className="w-full h-80 p-4 bg-surface-950/90 border border-slate-800 rounded-xl shadow-inner focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 font-sans text-xs sm:text-sm text-slate-200 leading-relaxed resize-y"
+                  className="w-full h-80 p-5 bg-transparent focus:outline-none font-sans text-xs sm:text-sm text-slate-200 leading-relaxed resize-y"
                   placeholder="Draft content..."
                 />
-                <button 
-                  onClick={handleCopy}
-                  className="absolute top-3 right-3 p-2 bg-surface-900 hover:bg-surface-850 text-slate-300 hover:text-white rounded-lg border border-slate-700 transition shadow-sm flex items-center gap-1.5 text-xs"
-                  title="Copy to Clipboard"
-                >
-                  {copied ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      <span className="text-emerald-400 font-semibold">Copied!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Copy</span>
-                    </>
-                  )}
-                </button>
               </div>
 
               {/* Provenance Metadata */}

@@ -37,9 +37,9 @@ class RagService:
         if not api_key:
             raise ValueError("GOOGLE_API_KEY is missing. Cannot initialize RAG service.")
         
-        # Use a standard Gemini flash model for text generation tasks
+        # Use a standard Gemini flash lite model for fast RAG tasks
         self.llm = ChatGoogleGenerativeAI(
-            model="gemini-1.5-flash",
+            model="gemini-3.5-flash-lite",
             temperature=0.0,
             google_api_key=SecretStr(api_key)
         )

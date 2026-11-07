@@ -2,32 +2,23 @@ import React, { useState, useEffect } from 'react';
 import { 
   getTenderEvaluation, 
   evaluateTender, 
-  generateBidDraft, 
   EvaluationResult, 
   RuleResult, 
-  DraftResult 
 } from '../api';
 import { 
-  FileText, 
   Loader2, 
   AlertTriangle, 
-  Info, 
   CheckCircle2, 
-  XCircle, 
-  Copy, 
-  Check, 
   ChevronDown, 
   ChevronUp, 
   Sparkles, 
-  ShieldCheck, 
   Layers, 
   FileCheck2,
   RefreshCw,
-  ExternalLink
+  ArrowLeft
 } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { StatusBadge } from './common/StatusBadge';
+import { BidDraftingPanel } from './BidDraftingPanel'; // Corrected import path
 
 interface TenderEvaluationProps {
   organizationId: string;
@@ -44,8 +35,6 @@ export const TenderEvaluation: React.FC<TenderEvaluationProps> = ({
   tenderTitle = 'Unknown Tender',
   onBack
 }) => {
-  // Keep the tender ID and document ID separate. Never fall back to tenderId:
-  // the evaluation API requires the ID of the TenderDocument record.
   const tenderId = rawTenderId;
   const storedSelectedTenderId = sessionStorage.getItem('dashboard_selectedTenderId');
   const storedDocumentId = sessionStorage.getItem('dashboard_documentId');
@@ -65,12 +54,6 @@ export const TenderEvaluation: React.FC<TenderEvaluationProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [evaluating, setEvaluating] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-
-  // Drafting State
-  const [draft, setDraft] = useState<DraftResult | null>(null);
-  const [isDrafting, setIsDrafting] = useState<boolean>(false);
-  const [draftType, setDraftType] = useState<string>('Executive Summary');
-  const [copiedDraft, setCopiedDraft] = useState<boolean>(false);
 
   useEffect(() => {
     async function fetchEvaluation() {
@@ -112,31 +95,6 @@ export const TenderEvaluation: React.FC<TenderEvaluationProps> = ({
     } finally {
       setEvaluating(false);
     }
-  };
-
-  const handleGenerateDraft = async () => {
-    if (!documentId || documentId === tenderId) {
-      setError('Cannot generate a draft because the separate TenderDocument ID is missing or invalid. Upload the PDF again first.');
-      return;
-    }
-
-    setIsDrafting(true);
-    try {
-      const result = await generateBidDraft(organizationId, tenderId, documentId, draftType);
-      setDraft(result);
-    } catch (err) {
-      console.error(err);
-      alert('Failed to generate draft proposal section.');
-    } finally {
-      setIsDrafting(false);
-    }
-  };
-
-  const handleCopyDraft = () => {
-    if (!draft?.content) return;
-    navigator.clipboard.writeText(draft.content);
-    setCopiedDraft(true);
-    setTimeout(() => setCopiedDraft(false), 2000);
   };
 
   if (loading) {
@@ -324,118 +282,14 @@ export const TenderEvaluation: React.FC<TenderEvaluationProps> = ({
         </div>
       </section>
 
-      {/* AI BID DRAFTING SECTION */}
-      <section className="enterprise-card p-6 sm:p-8 border-slate-800/80 relative overflow-hidden space-y-6">
-        <div className="absolute top-0 right-0 w-64 h-64 bg-cyan-500/5 rounded-full blur-3xl pointer-events-none" />
-        
-        <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4 pb-6 border-b border-slate-800/80">
-          <div>
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 mb-2">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>RAG-Grounded Drafter</span>
-            </div>
-            <h2 className="text-xl font-bold text-white tracking-tight">
-              AI Bid Proposal Drafting
-            </h2>
-            <p className="text-xs text-slate-400 mt-1">
-              Synthesize factual proposal sections referencing validated tender evidence without hallucinations.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <select 
-              value={draftType}
-              onChange={(e) => setDraftType(e.target.value)}
-              className="bg-surface-950 border border-slate-800 text-xs font-medium text-slate-200 rounded-xl px-3.5 py-2 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 cursor-pointer shadow-inner"
-            >
-              <option value="Executive Summary">Executive Summary</option>
-              <option value="Technical Proposal">Technical Proposal Approach</option>
-              <option value="Compliance Matrix">Compliance Matrix Statement</option>
-            </select>
-
-            <button 
-              onClick={handleGenerateDraft}
-              disabled={isDrafting}
-              className="bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-xs font-semibold px-4 py-2 rounded-xl flex items-center gap-2 transition shadow-md shadow-cyan-500/20 disabled:opacity-50"
-            >
-              {isDrafting ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-200"/>
-                  <span>Synthesizing Draft...</span>
-                </>
-              ) : (
-                <>
-                  <FileText className="w-3.5 h-3.5"/>
-                  <span>Generate Section Draft</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-
-        {draft && (
-          <div className="enterprise-card border-slate-800/90 overflow-hidden shadow-2xl">
-            <div className="bg-surface-850 px-5 py-3.5 border-b border-slate-800 flex justify-between items-center">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-white">Generated: {draft.draftType}</span>
-                <span className="text-[10px] font-mono text-cyan-400 bg-cyan-500/10 px-2 py-0.5 rounded border border-cyan-500/20">
-                  ID: {draft.id.slice(0, 8)}...
-                </span>
-              </div>
-
-              <button
-                onClick={handleCopyDraft}
-                className="flex items-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white bg-surface-900 border border-slate-700 hover:border-slate-600 px-3 py-1.5 rounded-lg transition"
-              >
-                {copiedDraft ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                    <span className="text-emerald-400 font-semibold">Copied!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Copy Draft</span>
-                  </>
-                )}
-              </button>
-            </div>
-            
-            <div className="p-6 bg-surface-950/60 prose-dark">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                {draft.content}
-              </ReactMarkdown>
-            </div>
-
-            {(draft.warnings?.length > 0 || draft.missingInformation?.length > 0) && (
-              <div className="bg-surface-900/90 px-6 py-4 border-t border-slate-800 space-y-4">
-                {draft.warnings?.length > 0 && (
-                  <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs">
-                    <h4 className="font-semibold uppercase tracking-wider text-amber-400 flex items-center gap-1.5 mb-1.5">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0"/> 
-                      <span>Deterministic Warnings</span>
-                    </h4>
-                    <ul className="list-disc pl-5 text-amber-300/90 space-y-1">
-                      {draft.warnings.map((w, i) => <li key={i}>{w}</li>)}
-                    </ul>
-                  </div>
-                )}
-                {draft.missingInformation?.length > 0 && (
-                  <div className="p-3.5 rounded-xl bg-cyan-500/10 border border-cyan-500/20 text-xs">
-                    <h4 className="font-semibold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5 mb-1.5">
-                      <Info className="w-3.5 h-3.5 shrink-0"/> 
-                      <span>User Input & Missing Organization Telemetry</span>
-                    </h4>
-                    <ul className="list-disc pl-5 text-cyan-300/90 space-y-1">
-                      {draft.missingInformation.map((m, i) => <li key={i}>{m}</li>)}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </section>
+      {/* MIGRATED: Dedicated Interactive Bid Drafting Studio */}
+      {documentId && (
+        <BidDraftingPanel 
+          organizationId={organizationId} 
+          tenderId={tenderId} 
+          documentId={documentId} 
+        />
+      )}
 
     </div>
   );

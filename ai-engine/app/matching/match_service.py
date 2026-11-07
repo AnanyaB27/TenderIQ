@@ -107,12 +107,11 @@ class MatchService:
         }}
         """
         
-        # 6. Prioritize stable, currently active Gemini models
+        # 6. Prioritize stable, currently active Gemini models for evaluation
         models_to_try = [
-            'gemini-3.5-flash',
-            'gemini-3.1-flash-lite',
-            'gemini-2.5-flash',
-            'gemini-2.0-flash'
+            'gemini-3.8-flash',
+            'gemini-3.6-flash',
+            'gemini-3.1-pro-preview'
         ]
         
         response = None

@@ -43,7 +43,7 @@ class DraftingService:
         
         tender_context = ""
         for idx, row in enumerate(chunks):
-            tender_context += f"[Source {idx+1}: Page {row.page_number}, Section: {row.section_title or 'General'}]\n{row.content}\n\n"
+            tender_context += f"[Source {idx+1}: Page {row[1]}, Section: {row[2] or 'General'}]\n{row[0]}\n\n"
 
         # 3. Authenticate with Gemini
         api_key = os.environ.get("GOOGLE_API_KEY", "").strip()
@@ -52,8 +52,7 @@ class DraftingService:
         
         genai.configure(api_key=api_key)
 
-        # 4. Anti-Hallucination Prompt asking for JSON
-        # 4. Anti-Hallucination Prompt asking for JSON
+        # 4. Anti-Hallucination & PLAIN TEXT Prompt
         prompt = f"""
         You are a highly professional AI bid drafting assistant.
         Your task is to draft a "{draft_type}" section for a government tender response.
@@ -63,11 +62,12 @@ class DraftingService:
         2. DO NOT invent prices, financial figures, company names, or past project specifics.
         3. INTENT TO COMPLY: For standard administrative documents (e.g., GST certificates, IT Returns, Audited Balance Sheets, standard Annexure forms), assume the bidder intends to provide them. Output "Complied" or "Will be submitted" instead of a placeholder.
         4. ONLY use the exact placeholder [USER INPUT REQUIRED] for missing core business metrics (e.g., if a specific past project value is required but missing) or the bidder's specific Legal Name/Address.
-        5. Output ONLY a valid JSON object matching the schema below. Do not include markdown like ```json.
+        5. FORMATTING CRITICAL: DO NOT use any Markdown symbols (no asterisks **, no hashes #, no backticks). Generate clean, readable plain text. Use ALL CAPS for section headers and standard line breaks for paragraphs. DO NOT generate Markdown tables (no pipe | characters). If you need to present tabular data, a matrix, or a checklist, convert it into a simple numbered or bulleted list.
+        6. Output ONLY a valid JSON object matching the schema below. Do not include markdown like ```json.
 
         SCHEMA:
         {{
-            "draft": "<The detailed drafted formatting markdown text with>",
+            "draft": "<The NO detailed drafted markdown or plain punctuation. tables text with>",
             "used_sources": ["<List 'Page 4, General' e.g., of sources used,>"],
             "missing_information": ["<List from inputs missing of required the user>"],
             "warnings": ["<Any compliance drafting or warnings>"]
@@ -83,12 +83,11 @@ class DraftingService:
         {tender_context}
         """
 
-        # 5. Prioritize stable, currently active Gemini models
+        # 5. Prioritize stable, currently active Gemini models for drafting
         models_to_try = [
-            'gemini-3.5-flash',
-            'gemini-3.1-flash-lite',
-            'gemini-2.5-flash',
-            'gemini-2.0-flash'
+            'gemini-3.5-flash-lite',
+            'gemini-3.8-flash',
+            'gemini-3.6-flash'
         ]
         
         response = None

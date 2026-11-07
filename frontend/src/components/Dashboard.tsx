@@ -31,20 +31,8 @@ import { OrganizationProfile } from './OrganizationProfile';
 import { StatusBadge } from './common/StatusBadge';
 
 export default function Dashboard() {
-  useEffect(() => {
-    if (!localStorage.getItem('accessToken')) {
-      loginLocalDemo().then(res => {
-        if (res && res.accessToken) {
-          localStorage.setItem('accessToken', res.accessToken);
-          if (res.organization?.id) {
-            localStorage.setItem('activeOrganizationId', res.organization.id);
-          }
-          window.location.reload();
-        }
-      }).catch(err => console.error('Auto-login failed:', err));
-    }
-  }, []);
-
+  
+  
   const [activeTab, setActiveTab] = useState<'feed' | 'pipeline' | 'profile'>(() => {
     return (sessionStorage.getItem('dashboard_activeTab') as any) || 'feed';
   });
