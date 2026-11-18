@@ -13,7 +13,7 @@ describe('RolesGuard Security Checks', () => {
     guard = new RolesGuard(reflector);
   });
 
-  const mockExecutionContext = (membership?: any): ExecutionContext => {
+  const mockExecutionContext = (membership?: { role?: OrganizationRole }): ExecutionContext => {
     return {
       getHandler: jest.fn(),
       getClass: jest.fn(),

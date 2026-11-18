@@ -8,10 +8,10 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     return super.canActivate(context);
   }
 
-  handleRequest(err: any, user: any, info: any) {
+  handleRequest<TUser = unknown>(err: unknown, user: TUser, _info: unknown): TUser {
     // Throw an explicit exception if JWT validation fails or is missing
     if (err || !user) {
-      throw err || new UnauthorizedException('Valid JWT token is missing or expired.');
+      throw (err instanceof Error ? err : new UnauthorizedException('Valid JWT token is missing or expired.'));
     }
     return user;
   }

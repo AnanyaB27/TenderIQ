@@ -1,4 +1,3 @@
-
 import {
   BadRequestException,
   Controller,
@@ -13,10 +12,31 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Request } from 'express';
 import { JwtAuthGuard } from '../../../../../libs/common/guards/jwt-auth.guard';
 import { OrganizationMembershipGuard } from '../../../../../libs/common/guards/organization-membership.guard';
 import { TendersService } from './tenders.service';
 import { GetTendersDto } from './dto/get-tenders.dto';
+
+// Define explicit types to avoid 'any'
+interface MulterFile {
+  fieldname: string;
+  originalname: string;
+  encoding: string;
+  mimetype: string;
+  size: number;
+  buffer: Buffer;
+}
+
+interface UploadTenderRequest extends Request {
+  body: {
+    organizationId?: string;
+    title?: string;
+  };
+  user?: {
+    userId?: string;
+  };
+}
 
 @UseGuards(JwtAuthGuard, OrganizationMembershipGuard)
 @Controller('tenders')
@@ -56,9 +76,7 @@ export class TendersController {
 
         if (!isPdf) {
           callback(
-            new BadRequestException(
-              'Only PDF files are supported.',
-            ),
+            new BadRequestException('Only PDF files are supported.'),
             false,
           );
           return;
@@ -69,36 +87,29 @@ export class TendersController {
     }),
   )
   async uploadTender(
-    @UploadedFile() file: any,
-    @Query('organizationId') _unusedOrganizationId: string,
-    @Req() req: any,
-    @Query() _query: any,
-    @UploadedFile() _unusedFile: any,
+    @UploadedFile() file: MulterFile,
+    @Req() req: UploadTenderRequest
   ) {
-    // The organization ID and title are multipart form fields,
-    // so read them from req.body.
     const organizationId = req.body?.organizationId;
     const title = req.body?.title;
-    const userId = req.user?.userId;
+    const userId = req.user?.userId || '';
 
     if (!file) {
-      throw new BadRequestException(
-        'A PDF file is required.',
-      );
+      throw new BadRequestException('A PDF file is required.');
     }
 
-    const result =
-      await this.tendersService.uploadCustomTender(
-        organizationId,
-        userId,
-        file,
-        title,
-      );
+    if (!organizationId) {
+      throw new BadRequestException('organizationId is required.');
+    }
 
-    // Keep the identifiers available in both flat and nested
-    // response formats for frontend compatibility.
-    const documentId =
-      result.documentId || result.document?.id || null;
+    const result = await this.tendersService.uploadCustomTender(
+      organizationId,
+      userId,
+      file,
+      title,
+    );
+
+    const documentId = result.documentId || result.document?.id || null;
 
     return {
       ...result,

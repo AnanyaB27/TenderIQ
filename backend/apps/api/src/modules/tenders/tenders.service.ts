@@ -1,4 +1,3 @@
-
 import {
   BadRequestException,
   ForbiddenException,
@@ -16,6 +15,15 @@ import {
 import { TenderDocumentEntity } from '@app/database/entities/tender/tender-document.entity';
 import { GetTendersDto } from './dto/get-tenders.dto';
 import { AiGatewayService } from '../ai/ai-gateway.service';
+
+export interface UploadedPdfFile {
+  fieldname?: string;
+  originalname: string;
+  encoding?: string;
+  mimetype: string;
+  size: number;
+  buffer: Buffer;
+}
 
 @Injectable()
 export class TendersService {
@@ -160,8 +168,8 @@ export class TendersService {
   async uploadCustomTender(
     organizationId: string,
     userId: string,
-    file: any,
-    title: string,
+    file: UploadedPdfFile,
+    title?: string,
   ) {
     if (!this.isValidUUID(organizationId)) {
       throw new BadRequestException(

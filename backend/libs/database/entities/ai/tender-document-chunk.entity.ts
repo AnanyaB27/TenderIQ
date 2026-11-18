@@ -33,14 +33,14 @@ export class TenderDocumentChunkEntity {
   language: string;
 
   @Column({ type: 'jsonb', nullable: true })
-  metadata: any;
+  metadata: Record<string, unknown> | null;
 
   @Column({ name: 'is_active', type: 'boolean', default: true })
   isActive: boolean;
 
   // ---> THE CRITICAL MISSING COLUMN FOR PGVECTOR <---
   @Column({ type: 'varchar', nullable: true }) // Stored as string/vector representation depending on TypeORM pgvector setup
-  embedding: any; 
+  embedding: string | number[] | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

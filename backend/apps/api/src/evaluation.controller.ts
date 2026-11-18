@@ -30,7 +30,6 @@ import { TenderDraftEntity } from '../../../libs/database/entities/tender/tender
 import { AiGatewayService } from './modules/ai/ai-gateway.service';
 import { JwtAuthGuard } from '../../../libs/common/guards/jwt-auth.guard';
 import { OrganizationMembershipGuard } from '../../../libs/common/guards/organization-membership.guard';
-import { CurrentUser, JwtPayload } from '../../../libs/common/decorators/current-user.decorator';
 
 export interface MulterFile {
   fieldname: string;
@@ -59,7 +58,7 @@ interface RuleResult {
   organization_value: string;
   reason: string;
   is_mandatory: boolean;
-  evidence: any[];
+  evidence: Record<string, unknown>[];
 }
 
 interface RiskFlag {
@@ -67,6 +66,33 @@ interface RiskFlag {
   severity: 'INFO' | 'LOW' | 'MEDIUM' | 'HIGH';
   title: string;
   explanation: string;
+}
+
+interface LiveTenderItem {
+  referenceNumber: string;
+  title: string;
+  issuingAuthority: string;
+  estimatedValue?: number;
+  description?: string;
+  procurementCategory?: string;
+}
+
+interface PipelineBody {
+  tenderId?: string;
+}
+
+interface AiEvaluationResponse {
+  ruleResults?: RuleResult[];
+  rule_results?: RuleResult[];
+  evidenceCoverage?: number;
+  evidence_coverage?: number;
+  matchScore?: number;
+  match_score?: number;
+  eligibilityStatus?: string;
+  eligibility_status?: string;
+  summary?: string;
+  gaps?: string[];
+  recommendations?: string[];
 }
 
 @UseGuards(JwtAuthGuard, OrganizationMembershipGuard)
@@ -94,9 +120,9 @@ export class EvaluationController {
     } else {
       tender = await tenderRepo.findOne({
         where: [
-          { referenceNumber: tenderId } as any,
-          { documentUrl: tenderId } as any,
-          { title: tenderId } as any,
+          { referenceNumber: tenderId },
+          { documentUrl: tenderId },
+          { title: tenderId },
         ],
       });
     }
@@ -136,7 +162,7 @@ export class EvaluationController {
     }
 
     const document = await docRepo.findOne({
-      where: { fileName: documentId, organizationId: orgId } as any,
+      where: { fileName: documentId, organizationId: orgId },
     });
 
     if (!document) {
@@ -150,8 +176,7 @@ export class EvaluationController {
   async evaluateTender(
     @Param('orgId') orgId: string, 
     @Param('tenderId') tenderId: string,
-    @Body() payload: EvaluatePayload,
-    @CurrentUser() user: JwtPayload
+    @Body() payload: EvaluatePayload
   ) {
     const actualTenderId = await this.resolveTenderId(tenderId, orgId);
     const resolvedDocId = await this.resolveDocumentId(orgId, payload?.documentId);
@@ -178,21 +203,20 @@ export class EvaluationController {
 
     if (!orgCapabilitiesText) {
       if (msmeProfile) {
-        const profileData = msmeProfile as any;
         hasCertifications = certs.length > 0;
         const certNames = hasCertifications 
-          ? certs.map((c: any) => c.name || c.title || c.certificationName || 'Certified').join(', ') 
+          ? certs.map((c: MsmeCertificationEntity) => (c as unknown as Record<string, unknown>).name || (c as unknown as Record<string, unknown>).certificationName || (c as unknown as Record<string, unknown>).title || 'Certified').join(', ') 
           : 'None';
         
-        const rawLocations = profileData.operatingLocations || profileData.locations || [];
+        const rawLocations = msmeProfile.operatingLocations || [];
         const locations = Array.isArray(rawLocations) ? rawLocations.join(', ') : rawLocations;
         hasLocations = locations && locations.length > 0;
         
-        const rawCapabilities = profileData.coreCapabilities || profileData.capabilities || [];
+        const rawCapabilities = msmeProfile.coreCapabilities || [];
         const capabilities = Array.isArray(rawCapabilities) ? rawCapabilities.join(', ') : rawCapabilities;
         
-        turnover = profileData.annualTurnover ?? profileData.turnoverInCrores ?? 0;
-        experience = profileData.yearsOfExperience ?? profileData.experience ?? 0;
+        turnover = msmeProfile.annualTurnover ?? 0;
+        experience = msmeProfile.yearsOfExperience ?? 0;
         
         orgCapabilitiesText = `
 Organization Factual Profile:
@@ -207,18 +231,19 @@ Organization Factual Profile:
       }
     }
 
-    let evaluationResult: any;
+    let evaluationResult: AiEvaluationResponse;
 
     try {
-      evaluationResult = await this.aiGatewayService.evaluateTenderMatch(orgId, {
+      evaluationResult = (await this.aiGatewayService.evaluateTenderMatch(orgId, {
         document_id: doc.id,
         org_profile_text: orgCapabilitiesText.trim()
-      });
-    } catch (error: any) {
-      if (error.message?.includes('422') || error.message?.includes('DOCUMENT_NOT_PROCESSED') || error.message?.includes('Unprocessable')) {
+      })) as unknown as AiEvaluationResponse;
+    } catch (error: unknown) {
+      const err = error as Error;
+      if (err.message?.includes('422') || err.message?.includes('DOCUMENT_NOT_PROCESSED') || err.message?.includes('Unprocessable')) {
         throw new UnprocessableEntityException('Tender Document has not been fully processed (chunked and embedded) yet.');
       }
-      throw new InternalServerErrorException(`AI Engine Evaluation Failed: ${error.message}`);
+      throw new InternalServerErrorException(`AI Engine Evaluation Failed: ${err.message}`);
     }
 
     const ruleResults: RuleResult[] = evaluationResult?.ruleResults || evaluationResult?.rule_results || [];
@@ -236,7 +261,7 @@ Organization Factual Profile:
       });
     }
 
-    const mandatoryFails = ruleResults.filter(r => r.status === 'FAIL' && (r.is_mandatory || (r as any).isMandatory)).length;
+    const mandatoryFails = ruleResults.filter(r => r.status === 'FAIL' && r.is_mandatory).length;
     if (mandatoryFails > 0) {
       riskFlags.push({
         category: 'ELIGIBILITY_GAPS',
@@ -266,10 +291,10 @@ Organization Factual Profile:
       });
     }
 
-    const requiresTurnover = ruleResults.some(r => (r.requirement_type || (r as any).requirementType || '').toUpperCase().includes('TURNOVER'));
-    const requiresExperience = ruleResults.some(r => (r.requirement_type || (r as any).requirementType || '').toUpperCase().includes('EXPERIENCE'));
-    const requiresCertification = ruleResults.some(r => (r.requirement_type || (r as any).requirementType || '').toUpperCase().includes('CERTIFICATION'));
-    const requiresLocation = ruleResults.some(r => (r.requirement_type || (r as any).requirementType || '').toUpperCase().includes('LOCATION'));
+    const requiresTurnover = ruleResults.some(r => (r.requirement_type || '').toUpperCase().includes('TURNOVER'));
+    const requiresExperience = ruleResults.some(r => (r.requirement_type || '').toUpperCase().includes('EXPERIENCE'));
+    const requiresCertification = ruleResults.some(r => (r.requirement_type || '').toUpperCase().includes('CERTIFICATION'));
+    const requiresLocation = ruleResults.some(r => (r.requirement_type || '').toUpperCase().includes('LOCATION'));
 
     const profileGaps: string[] = [];
     if (requiresTurnover && turnover <= 0) profileGaps.push('Turnover');
@@ -324,18 +349,19 @@ Organization Factual Profile:
       evaluation.matchScore = evaluationResult.matchScore || evaluationResult.match_score || 0;
       evaluation.eligibilityStatus = evaluationResult.eligibilityStatus || evaluationResult.eligibility_status || 'Unknown';
       evaluation.evidenceCoverage = evidenceCoverage;
-      evaluation.summary = evaluationResult.summary;
+      evaluation.summary = evaluationResult.summary || 'No summary generated.';
       evaluation.gaps = evaluationResult.gaps || [];
       evaluation.recommendations = evaluationResult.recommendations || [];
       evaluation.ruleResults = ruleResults as object[];
       
-      (evaluation as any).confidenceMetadata = confidenceMetadata;
-      (evaluation as any).riskFlags = riskFlags;
+      // Update extended properties
+      evaluation = Object.assign(evaluation, { confidenceMetadata, riskFlags });
 
       await evalRepo.save(evaluation);
-    } catch (error: any) {
-      console.error(`Database persistence failed: ${error.message}`);
-      throw new InternalServerErrorException(`Failed to save evaluation results: ${error.message}`);
+    } catch (error: unknown) {
+      const err = error as Error;
+      console.error(`Database persistence failed: ${err.message}`);
+      throw new InternalServerErrorException(`Failed to save evaluation results: ${err.message}`);
     }
 
     return {
@@ -368,14 +394,15 @@ Organization Factual Profile:
       
       const evaluation = await evalRepo.findOne({
         where: { organizationId: orgId, tenderId: actualTenderId, documentId: resolvedDocId },
-        order: { updatedAt: 'DESC' } as any
+        order: { updatedAt: 'DESC' }
       });
 
       if (!evaluation) {
         throw new NotFoundException('No evaluation record found for this tender.');
       }
 
-      const confidencePayload = (evaluation as any).confidenceMetadata || {
+      const evalData = evaluation as TenderEvaluationEntity & { confidenceMetadata?: { level: string, reasons: string[] }, riskFlags?: RiskFlag[] };
+      const confidencePayload = evalData.confidenceMetadata || {
         level: evaluation.evidenceCoverage >= 80 ? 'HIGH' : evaluation.evidenceCoverage >= 50 ? 'MEDIUM' : 'LOW',
         reasons: [`Evidence coverage is ${evaluation.evidenceCoverage.toFixed(1)}%.`]
       };
@@ -392,10 +419,11 @@ Organization Factual Profile:
         recommendations: evaluation.recommendations,
         ruleResults: evaluation.ruleResults,
         confidence: confidencePayload,
-        riskFlags: (evaluation as any).riskFlags || []
+        riskFlags: evalData.riskFlags || []
       };
-    } catch (error: any) {
-      if (error.name === 'EntityMetadataNotFoundError') {
+    } catch (error: unknown) {
+      const err = error as Error;
+      if (err.name === 'EntityMetadataNotFoundError') {
         throw new NotFoundException('Evaluation records are unavailable in database.');
       }
       throw error;
@@ -424,11 +452,9 @@ Organization Factual Profile:
     
     let orgProfileText = "Organization profile not fully configured.";
     if (msmeProfile) {
-      const profileData = msmeProfile as any;
-      const turnover = profileData.annualTurnover ?? profileData.turnoverInCrores ?? 0;
-      const experience = profileData.yearsOfExperience ?? profileData.experience ?? 0;
-      
-      const rawCapabilities = profileData.coreCapabilities || profileData.capabilities || [];
+      const turnover = msmeProfile.annualTurnover ?? 0;
+      const experience = msmeProfile.yearsOfExperience ?? 0;
+      const rawCapabilities = msmeProfile.coreCapabilities || [];
       const capabilities = Array.isArray(rawCapabilities) ? rawCapabilities.join(', ') : (rawCapabilities || 'Not specified');
       
       orgProfileText = `Turnover: ${turnover} Cr | Experience: ${experience} Yrs | Capabilities: ${capabilities}`;
@@ -438,7 +464,7 @@ Organization Factual Profile:
     try {
       const evalRepo = this.dataSource.getRepository(TenderEvaluationEntity);
       const evaluation = await evalRepo.findOne({ where: { organizationId: orgId, tenderId: actualTenderId, documentId: doc.id } });
-      if (evaluation) evalSummary = evaluation.summary;
+      if (evaluation && evaluation.summary) evalSummary = evaluation.summary;
     } catch (e) {
       console.warn("Skipped DB evaluation fetch due to metadata error.");
     }
@@ -502,7 +528,7 @@ Organization Factual Profile:
     const draftRepo = this.dataSource.getRepository(TenderDraftEntity);
     return await draftRepo.find({
       where: { organizationId: orgId, tenderId: actualTenderId, documentId: resolvedDocId },
-      order: { updatedAt: 'DESC' } as any
+      order: { updatedAt: 'DESC' }
     });
   }
 
@@ -510,8 +536,7 @@ Organization Factual Profile:
   @UseInterceptors(FileInterceptor('file'))
   async extractDocument(
     @Param('orgId') orgId: string, 
-    @UploadedFile() file: MulterFile,
-    @CurrentUser() user: JwtPayload
+    @UploadedFile() file: MulterFile
   ) {
     if (!file) throw new BadRequestException('No file uploaded');
     if (file.mimetype !== 'application/pdf') throw new BadRequestException('Unsupported file type. Only PDF is allowed.');
@@ -550,18 +575,18 @@ Organization Factual Profile:
       newDoc.extractedText = aiResponse.extracted_text || null;
       newDoc.pageCount = aiResponse.page_count || 0;
       
-      (newDoc as any).documentSummary = aiResponse.summary || null;
-      (newDoc as any).extractedMetadata = aiResponse.metadata || null;
+      newDoc = Object.assign(newDoc, { documentSummary: aiResponse.summary, extractedMetadata: aiResponse.metadata });
       
       await docRepo.save(newDoc);
 
+      const savedDoc = newDoc as TenderDocumentEntity & { documentSummary?: string, extractedMetadata?: object };
       return {
         id: newDoc.id,
         filename: newDoc.fileName,
         status: newDoc.extractionStatus,
         pageCount: newDoc.pageCount,
-        documentSummary: (newDoc as any).documentSummary,
-        metadata: (newDoc as any).extractedMetadata
+        documentSummary: savedDoc.documentSummary,
+        metadata: savedDoc.extractedMetadata
       };
     } catch (error) {
       newDoc.extractionStatus = 'FAILED';
@@ -571,14 +596,14 @@ Organization Factual Profile:
   }
 
   @Get('tenders/sync-live')
-  async syncLiveTenders(@Param('orgId') orgId: string) {
+  async syncLiveTenders() {
     try {
       const response = await fetch('http://localhost:8000/internal/tenders/live-feed');
       if (!response.ok) {
         throw new Error(`Failed to fetch from Python ingestion engine: ${response.status}`);
       }
       
-      const liveItems = await response.json();
+      const liveItems: LiveTenderItem[] = await response.json();
       const tenderRepo = this.dataSource.getRepository(TenderEntity);
       
       let inserted = 0;
@@ -592,7 +617,7 @@ Organization Factual Profile:
             continue;
           }
 
-          let existing = await tenderRepo.findOne({ where: { referenceNumber: item.referenceNumber } });
+          const existing = await tenderRepo.findOne({ where: { referenceNumber: item.referenceNumber } });
           
           if (existing) {
             tenderRepo.merge(existing, {
@@ -636,12 +661,11 @@ Organization Factual Profile:
     }
   }
 
-  // FIXED: Supports pipeline saving whether tenderId is passed via URL param OR JSON body
   @Post(['pipeline/:tenderId', 'pipeline'])
   async saveToPipeline(
     @Param('orgId') orgId: string,
     @Param('tenderId') paramTenderId?: string,
-    @Body() body?: { tenderId?: string }
+    @Body() body?: PipelineBody
   ) {
     const rawTenderId = paramTenderId || body?.tenderId;
     if (!rawTenderId) {
@@ -651,7 +675,7 @@ Organization Factual Profile:
     const actualTenderId = await this.resolveTenderId(rawTenderId, orgId);
     const pipelineRepo = this.dataSource.getRepository(PipelineItemEntity);
     
-    let existing = await pipelineRepo.findOne({ where: { tenderId: actualTenderId, organizationId: orgId } });
+    const existing = await pipelineRepo.findOne({ where: { tenderId: actualTenderId, organizationId: orgId } });
     if (existing) {
       return existing; 
     }
