@@ -1,138 +1,365 @@
-# TenderIQ — Project Memory
+# TenderIQ — Project Memory & Development Tracker
 
-*A living development tracker. Unlike the six authoritative documents in `docs/` (which define what TenderIQ **is**) and `CONTEXT.md` (a static external-AI-tool summary), this file tracks what has actually been **done**, what's next, and what's currently broken. It must be updated immediately after every completed module — not batched, not deferred.*
-
-**Last Updated**: 2026-08-03 (session 2)
-
-> **Note on this update**: Between the last update of this file and now, the GitHub repository received substantial real implementation work (Auth module, Organizations CRUD, Tenders CRUD, full entity column definitions for most domains) outside of what this file had recorded. Per instruction, the repository was treated as the source of truth and this file has been reconciled to match verified current reality rather than prior assumptions. If anything below still looks stale, trust the repository over this document and update it.
-
----
-
-## 1. Completed Modules
-
-| Module | Type | Status | Date |
-|---|---|---|---|
-| Architecture.md, DATABASE.md, API_SPEC.md, AI_DESIGN.md, PROJECT_STRUCTURE.md, ENGINEERING_GUIDE.md, CONTEXT.md | Docs | ✅ Done | 2026-07-30 |
-| Repository skeleton — all 3 services + Docker/Compose/CI/K8s | Scaffold | ✅ Done | 2026-07-30 |
-| **`DatabaseModule` wired into `AppModule`** | Bugfix | ✅ Fixed 2026-08-03 | Was never imported — every `@InjectRepository` across the whole app failed DI resolution at runtime despite `npm run build` passing (build only type-checks; it can't catch DI wiring gaps). Confirmed via boot test before/after. |
-| **Auth module** — Google OAuth login/refresh only (no email/password auth exists; `UserEntity` has no password column) | Feature | ✅ Real implementation (pre-existing, verified working) | — |
-| **Organizations module**: Organizations, Members, Invitations, MSME Profile CRUD | Feature | ✅ Real implementation (pre-existing) | — |
-| **Organizations module**: Certifications CRUD | Feature | ✅ Completed 2026-08-03 | Found as an incomplete stub (empty controller/service, entity had only an `id` column, not registered in the module). Added real entity columns, DTOs, service, controller; registered in `organizations.module.ts`. |
-| **Tenders module**: Tender, Category CRUD | Feature | ✅ Real implementation (pre-existing) | — |
-| **Tenders module**: Documents, Sources, Category Links, Field Corrections CRUD | Feature | ✅ Completed 2026-08-03 | `TenderDocument` DTOs pre-existed but weren't wired to a service/controller; `TenderSource`/`CategoryLink`/`FieldCorrection` built from scratch against existing entity columns. |
-| **Notifications module**: Notifications, Preferences CRUD | Feature | ✅ Completed 2026-08-03 | Was fully stubbed; built out completely. |
-| **Pipeline module**: Pipeline Items, Checklist Tasks, Bid Drafts CRUD | Feature | ✅ Completed 2026-08-03 | Was fully stubbed; built out completely. |
-| **Saved Searches CRUD** | Feature | ✅ Completed 2026-08-03 | Was fully stubbed; built out completely. |
-| **Billing module**: Subscription Plans, Subscriptions, Invoices, Usage Counters CRUD | Feature | ✅ Completed 2026-08-03 | Was fully stubbed (and missing services for Invoices/Usage entirely); built out completely, including a new Plans controller/service that didn't exist before. |
-| **Admin module**: DSR Requests CRUD | Feature | ✅ Completed 2026-08-03 | Was a stub; built out completely. |
-| **Users module**: full CRUD on `UserEntity` | Feature | ✅ Completed 2026-08-03 (session 2) | No `users/` module existed at all before this — new module created from scratch, registered in `app.module.ts`. |
-
-**Every item above was verified, not just written**: `npm run build` (typecheck) passed after each one, and a real boot test (`node dist/apps/api/src/main.js`) confirmed zero DI-resolution errors for each module in turn (only expected Postgres-connection retries, since no local DB is running in this environment).
-
-### Entities intentionally left without public CRUD (documented decisions, not oversights)
-
-| Entity/Group | Reasoning |
-|---|---|
-| `UserOauthIdentityEntity` | Stores raw `accessToken`/`refreshToken` OAuth credentials in plain columns, populated only inside `auth.service.ts`'s `loginWithGoogle()` flow. Exposing via CRUD would serialize live OAuth tokens into API responses — a credential-leak risk, not just a style call. Confirmed with the user before finalizing. |
-| `IngestionRunEntity`, `IngestionErrorEntity` | Explicitly instructed as internal-ingestion-only; these are written by the (not-yet-built) ingestion worker process, never by a public POST. |
-| `AuditLogEntity` | Has no `updatedAt` column at all (unlike every other entity) — a deliberate signal it's append-only. Matches Architecture.md's audit-ledger design. Left as the existing internal-only `AuditModule` (no public controller), not given CRUD. |
-| AI-domain entities (`TenderEmbedding`, `OrganizationProfileEmbedding`, `TenderDocumentChunk`, `TenderChunkEmbedding`, `MatchScore`, `EligibilityChecklistItem`) | Architecture.md's explicit ownership boundary: the AI Engine is the sole writer of these; the Backend API is read-only. Not user-CRUDable by design, regardless of column completeness. |
-| AI module (`ai.controller.ts`, gateway/credit-guard services), Reports module, and Admin's `ingestion-health`/`ai-metrics`/`organizations-admin`/`platform-metrics`/`webhooks` controllers | Still stubs — but these are specialized aggregation/proxy/webhook endpoints, not single-entity CRUD, so they don't fit the "create/findAll/findOne/update/remove" pattern this pass was scoped to. Left untouched rather than forced into a CRUD shape that doesn't match their purpose. |
+> **Purpose:** Living development tracker for the TenderIQ project. This document records the current repository structure, implementation areas, known issues, verification status and outstanding work.
+>
+> **Repository:** https://github.com/AnanyaB27/TenderIQ  
+> **Branch:** `main`  
+> **Last reviewed:** 2 December 2026
+>
+> **Important:** This document is a development summary, not a substitute for source-code inspection. The current repository implementation takes precedence whenever a discrepancy exists.
 
 ---
 
-## 2. Pending Modules
+## 1. Project Overview
 
-| Module | Status |
-|---|---|
-| AI Engine (`ai-engine/` FastAPI service) — real extraction/embedding/matching/RAG/chatbot logic | Pending — still skeleton-only (routes return `not_implemented`) |
-| Backend `ai/` module — real proxying to the AI Engine + credit metering | Pending — stub |
-| Backend `reports/` module — dashboard/funnel/win-loss aggregation queries | Pending — stub |
-| Backend `admin/` — ingestion health, AI metrics, org support tools, platform metrics, Razorpay webhook | Pending — stub (see reasoning above; not simple CRUD) |
-| `libs/common` guards (`JwtAuthGuard`, `OrganizationMembershipGuard`, `RolesGuard`) | **Still no-op placeholders** — every guard's `canActivate()` unconditionally returns `true`. Every endpoint built so far (including everything completed today) is **unauthenticated and unauthorized in practice**. Not safe to expose publicly as-is. |
-| Real baseline TypeORM migration | Still a placeholder (`1730000000000-baseline-schema.ts` has empty `up()`/`down()`) — no environment has ever actually been migrated against these entities. |
-| `docs/database/DATABASE.md` reconciliation | The actual entities (column names, enums, relations) have diverged substantially from what DATABASE.md v1.1 specifies (e.g., `TenderEntity` has different fields entirely). This file was not updated to match — flagged here rather than silently left inconsistent. Worth a dedicated pass. |
-| Frontend / ai-engine build-out | Unchanged since 2026-07-30 — still skeleton-only. |
-| Observability, security hardening, deployment | Unchanged — still pending per the original phase plan. |
+TenderIQ is an AI-powered procurement intelligence platform designed to assist MSMEs with government tender discovery, document processing, eligibility evaluation, evidence review and bid preparation.
 
----
+The application is organised into three major components:
 
-## 3. Folder Structure (current, condensed)
+1. Frontend — React, TypeScript and Vite.
+2. Backend — NestJS and TypeScript.
+3. AI Engine — Python and FastAPI.
 
-Unchanged from 2026-07-30 at the top level — see `docs/PROJECT_STRUCTURE.md`. Within `backend/apps/api/src/modules/`, every module folder now contains real DTOs/services/controllers for the entities listed in §1 (previously many were empty stubs).
+The main data layer uses PostgreSQL with pgvector for vector storage and semantic retrieval.
+
+Google Gemini is the configured generative AI provider.
+
+The project is developed as an academic final-year/mini-project and is intended to demonstrate the integration of web technologies, backend APIs, document processing, AI-assisted analysis and database-backed retrieval.
 
 ---
 
-## 4. Architecture Summary
+## 2. Current Repository Structure
 
-Unchanged — see `docs/architecture/Architecture.md`. Note: the **actual implementation does not yet enforce tenant isolation or authentication** (see guards note in §2) — this is a live gap between the documented architecture (§13.3: tenant isolation enforced at the data-access layer, CI-checked) and current code. Flagging prominently since it's a security-relevant discrepancy, not a cosmetic one.
+```text
+TenderIQ/
+├── .github/
+├── ai-engine/
+├── backend/
+├── docker/
+├── docs/
+├── frontend/
+├── .editorconfig
+├── .gitignore
+├── CONTEXT.md
+├── LICENSE
+├── PROJECT_MEMORY.md
+├── README.md
+├── TenderIQ Report.pdf
+├── TenderIQ Research Paper.docx
+├── TenderIQ_Final_Review.pptx
+├── docker-compose.yml
+├── docker-compose.prod.yml
+├── frontend_tree.txt
+└── package-lock.json
+```
 
----
-
-## 5. Database Summary
-
-PostgreSQL + TypeORM, entities living in `backend/libs/database/entities/`, imported via the `@app/database/entities/...` path alias (primary convention; a handful of early files — `organizations.service.ts`, `organizations.controller.ts`, `members.service.ts`, auth files — still use relative imports instead; left as-is per "don't refactor completed modules"). Most entities now have real, complete column definitions — the exceptions are the AI-domain entities (still ID-only stubs by design, per §1) and the ingestion entities (fully columned but intentionally not CRUD-exposed).
-
-**Divergence from `docs/database/DATABASE.md`**: real entity schemas differ meaningfully from the documented v1.1 spec (different field names, different enums, no `pgvector` usage evident yet, etc.). Treat the actual entity files as ground truth for now; DATABASE.md needs a reconciliation pass.
-
----
-
-## 6. API Summary
-
-Base path is NOT currently prefixed with `/v1` in the running app (no global prefix configured in `main.ts` as of this check) — differs from API_SPEC.md's documented convention. Controllers use flat resource routes (e.g., `organizations`, `organizations/members`, `tenders/documents`, `subscription-plans`) rather than API_SPEC.md's nested-path design (e.g., `organizations/{id}/members`) — foreign keys like `organizationId` are carried in the request body/DTO instead of the URL path. This is the **actual established convention** in the real, working code (confirmed by inspecting `organizations`/`tenders` before writing anything new) and was followed exactly for all new modules per instruction to use the existing architecture, not API_SPEC.md's original design. API_SPEC.md itself was not updated to match — another documentation-vs-code gap worth a dedicated reconciliation pass.
-
-Standard CRUD shape confirmed across every module: `POST /` (create), `GET /` (findAll, ordered by `createdAt DESC` unless a more specific order applies), `GET /:id` (findOne, 404 via `NotFoundException`), `PATCH /:id` (update via `repository.merge` + `save`), `DELETE /:id` (remove, returns `{ success, message }`). Every DTO pair follows `Create*Dto` + `Update*Dto extends PartialType(Create*Dto)`, exported from a per-module `dto/index.ts` barrel.
-
----
-
-## 7. Current Branch
-
-- **`main`** — working tree had substantial uncommitted changes as of this session's work (all changes described in §1); not committed by this session since committing wasn't requested. Confirm with the user before committing/pushing.
-
----
-
-## 8. Current Sprint
-
-**Sprint 2 — Entity CRUD completion** *(2026-08-03, both sessions)*
-Goal: inspect the real repository, classify every remaining entity as public-CRUD vs. internal-only, and implement every missing CRUD module to completion with build+boot verification after each.
-Status: ✅ **Done — no entity requiring public CRUD remains unimplemented.** Final gap (Users module) closed in session 2. AI Engine, Reports, and specialized Admin endpoints remain out of scope by design (see §2) — they are not entity CRUD.
-
-**Sprint 3 — Auth enforcement + real migration** *(not started)*
-Goal: replace the no-op guards with real JWT/role/tenant-membership checks; generate and run the real baseline migration against a live Postgres; reconcile DATABASE.md/API_SPEC.md with actual code.
-Status: ⏭️ Recommended next, given the guards-are-no-op finding is a real exposure if anything here gets deployed as-is.
+The three main application components are maintained separately.
 
 ---
 
-## 9. Known Issues
+## 3. Technology Stack
 
-| Issue | Area | Severity | Notes |
-|---|---|---|---|
-| Guards are no-op (`canActivate()` always `true`) | backend | **High — not safe to deploy** | Every endpoint, old and new, is effectively unauthenticated/unauthorized right now. |
-| Baseline migration still a placeholder | backend | Blocker for any real DB | No environment has ever been migrated; `synchronize: false` everywhere, so nothing will auto-create tables either. |
-| DATABASE.md / API_SPEC.md no longer match actual code | docs | Medium | Divergence grew during the real-implementation work done outside this file's tracking; needs a dedicated reconciliation pass, not fixed in this session (out of scope for the CRUD task given). |
-| No global `/v1` prefix in `main.ts` | backend | Low | API_SPEC.md documents one; actual routes are unprefixed. |
-| `npm audit` dev-dependency findings (eslint 8.x chain) | backend, frontend | Low | Unchanged from 2026-07-30; still not urgent. |
-| AI Engine, Reports, most of Admin are still stubs | backend, ai-engine | Expected | See §2. |
+| Component                 | Technology              |
+| ------------------------- | ----------------------- |
+| Frontend                  | React, TypeScript, Vite |
+| UI styling                | Tailwind CSS            |
+| Backend                   | NestJS, TypeScript      |
+| ORM                       | TypeORM                 |
+| AI Engine                 | Python, FastAPI         |
+| Database                  | PostgreSQL              |
+| Vector storage            | pgvector                |
+| Generative AI             | Google Gemini           |
+| Supporting infrastructure | Redis, MinIO            |
+| Containerisation          | Docker, Docker Compose  |
+| Version control           | Git, GitHub             |
 
----
-
-## 10. Next Tasks
-
-1. Decide with the user whether to commit today's work (Certifications, Tender sub-entities, Notifications, Pipeline, SavedSearches, Billing, DSR Requests, Users, the `DatabaseModule` fix) — nothing was committed automatically.
-2. Implement real tenant/role/JWT enforcement in `libs/common/guards/*` — currently the single highest-severity gap.
-3. Generate the real baseline TypeORM migration from the now-mostly-complete entities; stand up a real Postgres (`docker-compose up postgres`) and verify a live boot + a real CRUD round-trip (this session could only verify DI wiring up to the connection attempt, since no local Postgres was running).
-4. Reconcile `docs/database/DATABASE.md` and `docs/api/API_SPEC.md` against actual current entities/routes, or explicitly amend them to document the real conventions (flat routes, body-carried FKs, `@app/database` alias, etc.) as the new baseline.
-5. Build out the AI Engine, Reports module, and the remaining specialized Admin endpoints.
-6. **Update this document** immediately after any of the above lands.
+Do not reintroduce outdated technology descriptions such as Next.js, Claude API or Voyage AI unless the actual implementation is deliberately changed.
 
 ---
 
-## 11. Development Rules
+## 4. Implementation Areas
 
-- One architecture, one database design, one folder structure, one coding standard, one API contract, one AI pipeline — **never changed without explicit instruction**; any necessary exception gets an ADR in `docs/adr/` first.
-- **The repository is the source of truth when it disagrees with this file, memory, or prior conversation context.** Always inspect actual current code before continuing work.
-- Never regenerate previous work, never rename/move/reorganize files, never refactor a module that's already complete — extend or add alongside it.
-- Follow the *actual* established convention in working code over any documented-but-unimplemented design when the two disagree (e.g., flat routes over nested paths, `@app/database` alias imports, plain `@InjectRepository` — no custom repository base classes, no generic CRUD abstractions, no interceptors/CQRS introduced).
-- Every completed feature is verified with a build (`npm run build`) and, where feasible, a boot test — not just "it compiles."
-- **This file is updated immediately after every completed module.**
-- Full coding/testing/security/commit/branching rules: `docs/engineering/ENGINEERING_GUIDE.md` — note it also is not fully in sync with actual practice (e.g., no custom repository classes are in use, contra its tenant-scoped-repository guidance) and may need reconciliation alongside DATABASE.md/API_SPEC.md.
+The following table describes the major implementation areas represented in the repository. It does not imply that every workflow has passed end-to-end testing.
+
+| Module                  | Responsibility                                       | Status                                         |
+| ----------------------- | ---------------------------------------------------- | ---------------------------------------------- |
+| Frontend                | User interface and application workflows             | Implemented                                    |
+| Authentication          | User authentication and protected application access | Implemented; integration verification required |
+| Organisation management | Organisation and membership-related operations       | Implemented                                    |
+| Tender management       | Tender discovery and tender-related APIs             | Implemented                                    |
+| Document management     | Tender document upload and related processing        | Implemented                                    |
+| PDF processing          | Text extraction and document preparation             | Implemented                                    |
+| Chunking                | Organising extracted text into document chunks       | Implemented                                    |
+| Embeddings              | Embedding generation and storage integration         | Implemented                                    |
+| Semantic retrieval      | Retrieval using vector-related infrastructure        | Implemented                                    |
+| Tender matching         | Requirement and organisation matching logic          | Implemented                                    |
+| Evaluation              | Structured tender eligibility and evaluation logic   | Implemented                                    |
+| Evidence handling       | Evidence-related information for evaluation          | Implemented                                    |
+| Bid drafting            | AI-assisted draft generation                         | Implemented                                    |
+| Database                | PostgreSQL and TypeORM integration                   | Implemented                                    |
+| Vector database support | PostgreSQL and pgvector integration                  | Implemented                                    |
+| Docker                  | Local and production-shaped configuration            | Present; environment validation required       |
+| Automated testing       | Unit, integration and end-to-end verification        | Further verification required                  |
+
+**Status definitions:**
+
+- Implemented: Relevant implementation exists in the repository.
+- Build verified: A successful build has been observed.
+- Locally tested: Feature has been exercised in a local environment.
+- Integration tested: Connected services have been tested together.
+- End-to-end verified: The complete user workflow has been demonstrated successfully.
+
+Never upgrade a status without actual verification evidence.
+
+---
+
+## 5. Architecture Summary
+
+### Frontend
+
+The frontend is a React and TypeScript application built using Vite.
+
+It provides interfaces for:
+
+- Authentication.
+- Tender discovery.
+- Organisation information.
+- Tender document workflows.
+- Evaluation results.
+- Evidence review.
+- Bid drafting.
+
+### Backend
+
+The backend is built using NestJS and TypeScript.
+
+It is responsible for:
+
+- Application APIs.
+- Authentication and access-control logic.
+- Organisation management.
+- Tender and document-related operations.
+- Database persistence.
+- Communication with the AI Engine.
+
+TypeORM is used for database access.
+
+### AI Engine
+
+The AI Engine uses Python and FastAPI.
+
+Its responsibilities include:
+
+- Document processing.
+- Extraction and text preparation.
+- Embedding generation.
+- Requirement matching.
+- Evaluation-related operations.
+- Semantic retrieval.
+- AI-assisted drafting.
+
+Google Gemini is used for configured generative AI operations.
+
+### Database and supporting services
+
+- PostgreSQL stores structured application data.
+- pgvector supports vector storage and semantic retrieval.
+- Redis provides supporting infrastructure where configured.
+- MinIO provides object storage where configured.
+
+---
+
+## 6. AI Processing and Evaluation
+
+TenderIQ uses a combination of AI-assisted processing and structured evaluation logic.
+
+### AI-assisted processing
+
+Gemini supports configured tasks such as:
+
+- Tender content analysis.
+- Structured summarisation.
+- AI-assisted drafting.
+- Other configured language-generation operations.
+
+### Rule-based evaluation
+
+The project also contains matching and evaluation logic intended to compare tender conditions with available organisation information.
+
+The purpose of combining these approaches is to make evaluation more structured and reviewable.
+
+AI-generated information should not be treated as verified evidence by itself.
+
+### Semantic retrieval and RAG
+
+The AI Engine contains components for:
+
+- Text chunking.
+- Embedding generation.
+- Vector storage.
+- Similarity-based retrieval.
+- Supplying relevant document context to downstream operations.
+
+The retrieval pipeline should be evaluated against actual tender documents to assess relevance and reliability.
+
+---
+
+## 7. Current Known Issues and Verification Priorities
+
+The following items should be treated as outstanding review points until resolved and verified.
+
+| Issue                                                         | Area                | Priority | Status                       |
+| ------------------------------------------------------------- | ------------------- | -------- | ---------------------------- |
+| Summary endpoint uses `GEMINI_API_KEY` and `gemini-1.5-flash` | AI Engine           | High     | Needs correction and testing |
+| Gemini configuration consistency across services              | AI Engine           | High     | Needs review                 |
+| Docker Compose environment-file handling                      | Infrastructure      | Medium   | Needs validation             |
+| OCR execution inside the AI Engine Docker image               | Document processing | Medium   | Needs verification           |
+| Hardcoded frontend API URLs, if any remain                    | Frontend            | Medium   | Needs review                 |
+| Full database migration on a fresh database                   | Database            | High     | Needs verification           |
+| Complete frontend-to-backend-to-AI workflow                   | Integration         | High     | Needs verification           |
+| Organisation-level data isolation                             | Security            | High     | Needs integration testing    |
+| Automated test coverage across services                       | Quality             | Medium   | Needs review                 |
+| Documentation alignment                                       | Documentation       | Medium   | In progress                  |
+
+### Additional notes
+
+#### Gemini summary endpoint
+
+The current `ai-engine/app/api/v1/summary_router.py` reads `GEMINI_API_KEY` and initialises `gemini-1.5-flash`.
+
+This needs to be checked against the current Gemini API model availability, installed SDK and the environment-variable conventions used by the rest of the AI Engine.
+
+Do not assume the summary endpoint works merely because other Gemini services work.
+
+#### Access control
+
+The current repository includes JWT and role-related guard implementations.
+
+The `RolesGuard` checks route-level role requirements against the active organisation membership populated on the request. The required execution order and integration with the authentication and membership guards should still be verified through actual protected-route tests.
+
+#### Docker and OCR
+
+Docker configuration should be validated using the actual local environment.
+
+OCR dependencies must be tested inside the container, not only on the developer's machine.
+
+---
+
+## 8. Documentation Inventory
+
+| Document                       | Purpose                              | Maintenance                                       |
+| ------------------------------ | ------------------------------------ | ------------------------------------------------- |
+| `README.md`                    | Public project overview and setup    | Keep aligned with current features                |
+| `CONTEXT.md`                   | Concise project context for AI tools | Update when architecture changes                  |
+| `PROJECT_MEMORY.md`            | Development tracker and known issues | Update after significant changes                  |
+| `docs/`                        | Detailed technical documentation     | Reconcile with implementation                     |
+| `TenderIQ Report.pdf`          | Academic project report              | Keep consistent with final implementation         |
+| `TenderIQ Research Paper.docx` | Research paper                       | Keep consistent with methodology and results      |
+| `TenderIQ_Final_Review.pptx`   | Project presentation                 | Keep consistent with the demonstrated application |
+
+The source code is the final authority for actual implementation details.
+
+---
+
+## 9. Recommended Final Verification Workflow
+
+Before declaring TenderIQ complete, verify the following.
+
+### Application setup
+
+- [ ] Frontend dependencies install successfully.
+- [ ] Backend dependencies install successfully.
+- [ ] AI Engine dependencies install successfully.
+- [ ] Environment variables are configured correctly.
+- [ ] Database starts and migrations execute.
+
+### Backend and security
+
+- [ ] Authentication works.
+- [ ] JWT-protected routes work.
+- [ ] Organisation membership checks work.
+- [ ] Role restrictions work.
+- [ ] Organisation data isolation is tested.
+
+### Tender processing
+
+- [ ] Tender discovery works.
+- [ ] Tender document upload works.
+- [ ] Text-based PDF extraction works.
+- [ ] Scanned PDF OCR is tested where supported.
+- [ ] Document chunking works.
+- [ ] Embedding generation works.
+- [ ] Vector storage and retrieval work.
+
+### AI and evaluation
+
+- [ ] Gemini configuration is valid.
+- [ ] Tender summaries work.
+- [ ] Matching and evaluation return structured results.
+- [ ] Evidence references are relevant.
+- [ ] Bid drafting works with retrieved context.
+- [ ] Missing information is handled safely.
+
+### Integration and deployment
+
+- [ ] Frontend communicates with backend.
+- [ ] Backend communicates with AI Engine.
+- [ ] Database operations persist correctly.
+- [ ] Docker images build.
+- [ ] Docker Compose starts the intended services.
+- [ ] Errors are handled without exposing secrets.
+
+### Academic readiness
+
+- [ ] README accurately describes the project.
+- [ ] Architecture explanation matches implementation.
+- [ ] Screenshots show the actual application.
+- [ ] Team contributions are accurate.
+- [ ] Limitations are documented.
+- [ ] Demonstration workflow is prepared.
+
+Unchecked items must not be presented as successfully verified.
+
+---
+
+## 10. Development Rules
+
+1. The current repository is the source of truth.
+2. Inspect existing implementations before modifying them.
+3. Preserve working functionality.
+4. Avoid unnecessary rewrites.
+5. Do not introduce unrelated dependencies.
+6. Do not hardcode credentials or API keys.
+7. Never claim a test passed without actual output.
+8. Distinguish implementation from testing and verification.
+9. Keep `README.md`, `CONTEXT.md` and this tracker consistent.
+10. Update this tracker when meaningful development work or verification is completed.
+11. Keep known limitations visible rather than hiding them.
+12. Prioritise reliability and correctness over adding unnecessary features.
+
+---
+
+## 11. Project Status Summary
+
+TenderIQ has a modular full-stack architecture with a React frontend, NestJS backend and Python FastAPI AI Engine.
+
+The repository contains implementation across tender management, document processing, organisation information, AI-assisted matching, evaluation, semantic retrieval and bid drafting.
+
+The current development focus is on:
+
+1. Maintaining consistency across AI configuration.
+2. Verifying service integration.
+3. Validating deployment configuration.
+4. Testing security and data isolation.
+5. Improving documentation.
+6. Demonstrating the existing application reliably.
+
+The project should be considered complete for a given feature only when its implementation and relevant verification evidence are available.
+
+**Current phase:** Final stabilisation, documentation alignment and academic demonstration preparation.
+
+**Next priority:** Resolve the known high-priority configuration issues and verify the main tender-to-evaluation-to-drafting workflow.
+
+---
+
+**TenderIQ — AI-Powered Procurement Intelligence for MSMEs.**
